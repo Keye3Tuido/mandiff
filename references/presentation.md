@@ -69,6 +69,14 @@ Kinds: `table` for comparisons/responsibilities, `sequence` for ordered interact
 
 State rows are transitions, not a single execution. Sequence rows are chronological within the stated scenario; mark conditions and asynchronous boundaries in `label`. Stop at the evidenced boundary and state what is unknown. Do not add unproved interactions to make a story look complete.
 
+## Optional Visual Thinking reference
+
+ManDiff can consult `visual-thinking` by gaoyiiiii and the Visual Thinking contributors at commit `2161af823651bef2270bf6b8b77ee49e53c2b742`. Use its selection guidance when the reader needs help following where an execution path branches or how a changed responsibility affects other modules. Read the relevant part of the upstream guide when available. The rules above cover view selection for offline reviews. [Upstream skill](https://github.com/gaoyiiiii/visual-thinking/tree/2161af823651bef2270bf6b8b77ee49e53c2b742) · [Selection guide](https://github.com/gaoyiiiii/visual-thinking/blob/2161af823651bef2270bf6b8b77ee49e53c2b742/references/structure-selection.md)
+
+Use one matched comparison row for a local rule and an existing flow or structure view when the reader needs to trace steps or dependencies. Keep the trigger, input and starting state aligned, and place the explanation at the first relevant divergence. Link the outcome on each side to that version's source. Reuse ManDiff's existing `comparison`, `views` and `guide` in the same draft.
+
+The upstream MIT license covers the project's original text, scripts and self-drawn diagrams. Its attribution file identifies separately sourced material. This integration uses links to the upstream documentation and generates its figures from the reviewed source with ManDiff's own renderer. [MIT license](https://github.com/gaoyiiiii/visual-thinking/blob/2161af823651bef2270bf6b8b77ee49e53c2b742/LICENSE) · [Attribution and scope](https://github.com/gaoyiiiii/visual-thinking/blob/2161af823651bef2270bf6b8b77ee49e53c2b742/ATTRIBUTION.md)
+
 ## Basis for these choices
 
 The following sources support choosing views by the reader's concerns and progressively revealing detail. They do not establish that any one representation is universally best, or prove a generation-time improvement for ManDiff.

@@ -38,7 +38,7 @@ Read [compiler-workflow.md](references/compiler-workflow.md) only for selector, 
 
 Start with the review question. Explain the relevant system boundary, the changed component's responsibility, its input/state and consumers, and a trigger-to-result example in each version. Use the same business scenario, input, starting state, and observation points to compare the two. Explain changed responsibilities, data sources, execution order, conditions, outputs, and failure paths. A before/after summary sentence is not a substitute for the changed system walkthrough.
 
-Choose a complementary set of representations using [presentation.md](references/presentation.md). Decide what each shows and how far it follows the code:
+Choose a complementary set of representations using [presentation.md](references/presentation.md). When a cross-boundary change is hard to follow, consult the [optional Visual Thinking reference](references/presentation.md#optional-visual-thinking-reference) for choosing a view. Decide what each shows and how far it follows the code:
 
 - System organization and shared dependencies: a focused relationship diagram showing the affected component in its surroundings.
 - Repeated fields, responsibilities, producers/consumers: a table showing the details needed to judge impact.
