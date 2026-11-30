@@ -19,6 +19,7 @@ from typing import Any, Optional
 
 from compile_review import compile_report, create_inventory
 from context_guide import guide_records
+from render_explanation import render_explanation
 from render_markdown import render_markdown
 from render_review import render_html
 from validate_review import SCHEMA_PATH
@@ -34,6 +35,9 @@ RESERVED_FILES = {
     "prepare-state.json",
     "context-candidates.json",
     "review.json",
+    "explanation.json",
+    "explanation.md",
+    "explanation.html",
     "review.md",
     "review.html",
     "authoring-help.json",
@@ -544,6 +548,19 @@ def prepare(args: argparse.Namespace) -> Path:
             shutil.rmtree(private_dir)
         raise
     _write_json(output / "inventory.json", inventory)
+    _write_json(
+        output / "prepare-state.json",
+        {
+            "schema_version": "1.0",
+            "repository_root": str(repo) if repo else None,
+            "capture_checks": capture_checks,
+            "private_dir": str(private_dir) if private_dir else None,
+            "private_token": private_token,
+        },
+    )
+    if getattr(args, "explain", False):
+        _write_json(output / "explanation.json", {"title": "", "summary": "", "overview": "", "batches": []})
+        return output
     draft = {
         "schema_version": "2.1",
         "recommendation": {
@@ -560,16 +577,6 @@ def prepare(args: argparse.Namespace) -> Path:
     _write_json(
         output / "context-candidates.json",
         {"schema_version": "1.0", "files": _context_candidates(repo, inventory["evidence"])},
-    )
-    _write_json(
-        output / "prepare-state.json",
-        {
-            "schema_version": "1.0",
-            "repository_root": str(repo) if repo else None,
-            "capture_checks": capture_checks,
-            "private_dir": str(private_dir) if private_dir else None,
-            "private_token": private_token,
-        },
     )
     _write_json(output / "authoring-help.json", {
         "enums": _authoring_enums(),
@@ -1146,30 +1153,44 @@ def _finalize(workdir: Path, stages: dict[str, float]) -> tuple[Path, list[str]]
     template = HTML_TEMPLATE.read_text(encoding="utf-8")
     (workdir / "review.html").write_text(render_html(report, template), encoding="utf-8")
     mark("render_and_write")
-    private_dir = _owned_private_dir(state)
-    if private_dir:
-        shutil.rmtree(private_dir)
-        state["private_dir"] = None
-        state["private_token"] = None
-        state["private_cleaned"] = True
-        _write_json(workdir / "prepare-state.json", state)
+    _clean_private_material(workdir, state)
     return report_path, _lint_warnings(draft)
 
 
-def cleanup(workdir: Path) -> bool:
-    state_path = workdir.resolve() / "prepare-state.json"
-    state = _load_json(state_path)
+def explain(workdir: Path) -> Path:
+    workdir = workdir.resolve()
+    inventory = _load_json(workdir / "inventory.json")
+    state = _load_json(workdir / "prepare-state.json")
+    _check_drift(workdir, inventory)
+    draft_path = workdir / "explanation.json"
+    redactions = _redaction_values(state)
+    draft = _redact_strings(_load_json(draft_path), redactions)
+    html = render_explanation(inventory, draft)
+    if redactions:
+        _write_json(draft_path, draft)
+    output = workdir / "explanation.html"
+    output.write_bytes(html.encode("utf-8"))
+    _clean_private_material(workdir, state)
+    return output
+
+
+def _clean_private_material(workdir: Path, state: dict[str, Any], *, abandoned: bool = False) -> bool:
     private_dir = _owned_private_dir(state)
     if not private_dir:
         return False
     if private_dir.exists():
         shutil.rmtree(private_dir)
-    state["private_dir"] = None
-    state["private_token"] = None
-    state["private_cleaned"] = True
-    state["abandoned"] = True
-    _write_json(state_path, state)
+    state.update(private_dir=None, private_token=None, private_cleaned=True)
+    if abandoned:
+        state["abandoned"] = True
+    _write_json(workdir / "prepare-state.json", state)
     return True
+
+
+def cleanup(workdir: Path) -> bool:
+    workdir = workdir.resolve()
+    state = _load_json(workdir / "prepare-state.json")
+    return _clean_private_material(workdir, state, abandoned=True)
 
 
 def progress(workdir: Path) -> dict[str, Any]:
@@ -1200,6 +1221,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     prepare_parser = commands.add_parser("prepare", help="freeze a selector and create a compact analysis draft")
+    prepare_parser.add_argument("--explain", action="store_true", help="prepare a static explanation draft")
     prepare_parser.add_argument("--repo", type=Path)
     prepare_parser.add_argument("--output", type=Path)
     prepare_parser.add_argument("--repository")
@@ -1219,6 +1241,8 @@ def _parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--redactions", type=Path)
     finalize_parser = commands.add_parser("finalize", help="compile, drift-check, and render a completed draft")
     finalize_parser.add_argument("workdir", type=Path)
+    explain_parser = commands.add_parser("explain", help="write a static explanation of the frozen diff")
+    explain_parser.add_argument("workdir", type=Path)
     cleanup_parser = commands.add_parser("cleanup", help="remove private redaction material from an abandoned review")
     cleanup_parser.add_argument("workdir", type=Path)
     status_parser = commands.add_parser("status", help="show elapsed time and remaining 10-minute report budget")
@@ -1230,8 +1254,12 @@ def main() -> None:
     args = _parser().parse_args()
     if args.command == "prepare":
         output = prepare(args)
-        print(f"Prepared ManDiff review: {output}")
-        print(f"Edit semantic draft: {output / 'analysis-draft.json'}")
+        print(f"Prepared ManDiff {'explanation' if args.explain else 'review'}: {output}")
+        draft_name = "explanation.json" if args.explain else "analysis-draft.json"
+        print(f"Edit semantic draft: {output / draft_name}")
+        return
+    if args.command == "explain":
+        print(explain(args.workdir))
         return
     if args.command == "cleanup":
         removed = cleanup(args.workdir)
