@@ -80,6 +80,25 @@
   .narrative > :is(ol:not(.flow), ul:not(.flow-branches)) > li + li { margin-top: .45em; }
   .narrative .diff-link { color: var(--accent); font-weight: 650; }
   .narrative .example { overflow-x: auto; padding: 15px; background: #e9efe9; border-radius: 8px; }
+  .structure { margin-block: 17px 23px; overflow-wrap: anywhere; }
+  .structure ol {
+    margin: 8px 0 0; padding-inline-start: 2.45em;
+    border: 1px solid var(--line); border-radius: 8px; background: #f5f8f3;
+  }
+  .structure li { padding: 9px 14px 9px 2px; }
+  .structure li + li { border-top: 1px solid var(--line); }
+  .structure li::marker { color: var(--accent); font: 700 .875rem var(--mono); }
+  .structure-place { display: inline; }
+  .structure-place > code { color: var(--ink); font: 650 .9rem/1.5 var(--mono); }
+  .structure-place > .structure-symbol { display: block; color: var(--muted); font-size: .8125rem; font-weight: 400; }
+  .structure-role { margin: 3px 0 0; font-size: .9375rem; line-height: 1.55; }
+  .structure-role code { font: .9em var(--mono); }
+  .structure-role .diff-link { color: var(--accent); font-size: .875rem; font-weight: 650; }
+  @media (min-width: 751px) {
+    .structure li { --place-width: min(37%, 265px); }
+    .structure-place { display: inline-block; width: var(--place-width); padding-inline-end: 16px; vertical-align: top; }
+    .structure-role { display: inline-block; width: calc(100% - var(--place-width)); margin: 0; vertical-align: top; }
+  }
   .flow {
     display: flex; gap: 26px; padding: 14px; list-style: none;
     border: 1px solid var(--line); border-radius: 9px; background: #eff3ed;
@@ -115,7 +134,8 @@
     border-left: 2px solid #8db3a4; padding-left: 12px; margin-left: 6px;
   }
   .branch-edge { display: flex; align-items: center; gap: 6px; min-height: 23px; padding-left: 8px; font-size: .75rem; color: var(--accent); }
-  .branch-edge span { font-size: 1rem; line-height: 1; }
+  .branch-edge > [aria-hidden] { font-size: 1rem; line-height: 1; }
+  .branch-caption { min-width: 0; }
   .flow-branches .flow-reference { border-style: dashed; }
   .flow-reference small { color: var(--muted); font-weight: 500; }
   .chapter { margin-top: 40px; padding-top: 24px; border-top: 1px solid #c6d1c8; }
@@ -151,9 +171,45 @@
     border-radius: 0 0 8px 8px; background: #fbfcfa;
     white-space: pre; tab-size: 4; font: .8125rem/1.55 var(--mono);
   }
+  .diff-notes {
+    min-width: 0; padding: 0 14px 8px;
+    border-inline-start: 3px solid #8db3a4; border-bottom: 1px solid #deded0; background: #f2f1e9;
+    overflow-wrap: anywhere; font-size: .875rem; line-height: 1.55;
+  }
+  .diff-note.narrative { margin: 0; }
+  .diff-note > * { margin-block-end: 7px; }
+  .diff-note .diff-link { font-size: .8125rem; }
+  .diff-band { display: block; }
+  /* A band starts at an annotated line. Share row heights without inserting text in the diff. */
+  @supports (grid-template-rows: subgrid) {
+    .diff-with-notes {
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, 31%);
+      padding-block: 8px; border-radius: 0 0 8px 8px; background: #fbfcfa;
+    }
+    .diff-with-notes .diff-code {
+      display: grid; grid-template-rows: subgrid; grid-column: 1; grid-row: 1 / span var(--bands);
+      padding: 0; border-radius: 0;
+    }
+    .diff-with-notes .diff-code > code { display: contents; }
+    .diff-band { grid-row: var(--band); width: max-content; min-width: 100%; }
+    .diff-notes { grid-column: 2; grid-row: var(--band); align-self: start; }
+    @media (max-width: 850px) {
+      .diff-with-notes { grid-template-columns: minmax(0, 1fr); }
+      .diff-with-notes .diff-code { grid-row: 1 / span calc(2 * var(--bands)); }
+      .diff-band { grid-row: calc(2 * var(--band)); }
+      .diff-notes {
+        grid-column: 1; grid-row: calc(2 * var(--band) - 1);
+        position: relative; margin: 7px 0 0;
+      }
+    }
+  }
   .diff-code code { display: block; width: max-content; min-width: 100%; font: inherit; }
   .line { display: block; padding-inline: 14px; border-left: 3px solid transparent; }
-  .line[id] { scroll-margin-top: 24px; }
+  @media screen {
+    .line[id] { scroll-margin-block-start: calc(50dvh - 0.5lh); }
+    /* A target near the end needs enough scroll room beneath it to reach the center. */
+    main:has(.line:target) { padding-block-end: max(64px, 50dvh); }
+  }
   .line[id]:target { box-shadow: inset 0 0 0 2px #619584; }
   .line.meta { color: #54605b; }
   .line.range { background: #edf1f3; color: #344f63; border-left-color: #869baa; }
@@ -186,9 +242,9 @@
     main { padding-block: 16px; }
     section.context { box-shadow: none; }
     h2, h3, figcaption { break-after: avoid; }
-    tr, .flow li { break-inside: avoid; }
+    tr, .flow li, .structure li { break-inside: avoid; }
     .diff-code, .line { white-space: pre-wrap; overflow-wrap: anywhere; }
-    .diff-code code { width: auto; }
+    .diff-code code, .diff-band { width: auto; }
     .diff figcaption { background: white; color: var(--ink); border-bottom: 1px solid var(--line); }
     .transition { color: var(--muted); }
   }
@@ -213,6 +269,7 @@
 <main class="shell">
   <section class="context" id="context">
     <h2>$context_title</h2>
+    $structure
     <div class="narrative">$overview</div>
   </section>
   $sections

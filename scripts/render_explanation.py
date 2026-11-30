@@ -103,7 +103,8 @@ def _branch_flow(labels, outgoing, starts, continued_label: str) -> str:
     def walk(node: str, caption: str, *, root: bool = False, depth: int = 0) -> str:
         label = _inline(labels[node])
         incoming = '' if root else (
-            f'<span class="branch-edge"><span aria-hidden="true">↓</span>{_inline(caption)}</span>'
+            '<span class="branch-edge"><span aria-hidden="true">↓</span>'
+            f'<span class="branch-caption">{_inline(caption)}</span></span>'
         )
         if node in visited:
             return (f'<li>{incoming}<span class="flow-node flow-reference">{label}'
@@ -216,11 +217,91 @@ def _narrative(text: str, continued_label: str, evidence: Set[str] | None = None
     return "\n".join(blocks)
 
 
-def _diff_block(diff: bytes, anchors: dict[int, str], path: str, transition: str | None, label: str) -> str:
+def _render_structure(entries: Any, evidence: dict[str, dict[str, Any]], *, chinese: bool) -> str:
+    if not isinstance(entries, list):
+        raise SystemExit("explanation structure must be a list")
+    if not entries:
+        return ""
+    title, jump_label = ("代码结构与阅读顺序", "跳到改动") if chinese else ("Code structure and reading order", "Jump to diff")
+    rows = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise SystemExit("each explanation structure entry must be an object")
+        path = _text(entry, "file")
+        role = _inline(_text(entry, "role"))
+        symbol = f'<code class="structure-symbol">{escape(_text(entry, "symbol"))}</code>' if "symbol" in entry else ""
+        jump = ""
+        if "evidence" in entry:
+            identifier = _text(entry, "evidence")
+            if identifier not in evidence or evidence[identifier]["path"] != path:
+                raise SystemExit(f"structure link {identifier} must reference evidence for {path}")
+            jump = (f' <a class="diff-link" href="#{escape(identifier)}" '
+                    f'aria-label="{jump_label} · {escape(path)}">{jump_label}</a>')
+        rows.append(f'<li><div class="structure-place"><code>{escape(path)}</code>{symbol}</div>'
+                    f'<p class="structure-role">{role}{jump}</p></li>')
+    return (f'<div class="structure"><h3 id="code-structure">{title}</h3>'
+            f'<ol aria-labelledby="code-structure">{"".join(rows)}</ol></div>')
+
+
+def _note_offsets(item: dict[str, Any], chunk: bytes, notes: Any) -> dict[int, str]:
+    """Resolve note targets to byte offsets within one frozen evidence chunk."""
+    identifier = item["evidence_id"]
+    if isinstance(notes, str):
+        text = _text({"note": notes}, "note")
+        offset = 0
+        if item["kind"] == "text_hunk":
+            for line in BytesIO(chunk):
+                if line.startswith((b"+", b"-")):
+                    return {offset: text}
+                offset += len(line)
+        return {0: text}
+
+    if item["kind"] != "text_hunk" or not isinstance(notes, list) or not notes:
+        raise SystemExit(f"notes for {identifier} require text or a list of targets in a text hunk")
+    lines = BytesIO(chunk)
+    offset = len(next(lines))  # The hunk header does not represent a source line.
+    old_line, new_line = item["old_start"], item["new_start"]
+    offsets = {}
+    for line in lines:
+        if line.startswith((b" ", b"-")):
+            offsets[f"-{old_line}"] = offset
+            old_line += 1
+        if line.startswith((b" ", b"+")):
+            offsets[f"+{new_line}"] = offset
+            new_line += 1
+        offset += len(line)
+
+    targets = {}
+    for note in notes:
+        if not isinstance(note, dict):
+            raise SystemExit(f"each note for {identifier} requires a line and text")
+        target = _text(note, "line")
+        if target not in offsets:
+            raise SystemExit(f"note line {target} is outside evidence {identifier}")
+        position = offsets[target]
+        if position in targets:
+            raise SystemExit(f"more than one note on line {target} in {identifier}")
+        targets[position] = _text(note, "text")
+    return dict(sorted(targets.items()))
+
+
+def _diff_block(
+    diff: bytes, anchors: dict[int, str], path: str, transition: str | None, label: str,
+    notes: dict[int, str], notes_title: str,
+) -> str:
     parts = []
+    bands = []
+    asides = []
     in_hunk = False
     offset = 0
     for raw_line in BytesIO(diff):
+        if offset in notes:
+            if parts:
+                bands.append(''.join(parts))
+                parts.clear()
+            band = len(bands) + 1
+            asides.append(f'<aside class="diff-notes" aria-label="{notes_title}" style="--band:{band}">'
+                          f'{notes[offset]}</aside>')
         line = raw_line.decode("utf-8")
         if line.startswith("diff --git "):
             in_hunk = False
@@ -237,8 +318,16 @@ def _diff_block(diff: bytes, anchors: dict[int, str], path: str, transition: str
         parts.append(f'<span class="line {color}"{anchor}>{escaped}</span>')
         offset += len(raw_line)
     source = f'<span class="transition">{escape(transition)}</span>' if transition else ""
-    return (f'<figure class="diff"><figcaption><bdi>{escape(path)}</bdi>{source}</figcaption>'
-            f'<pre class="diff-code" tabindex="0" aria-label="{label}"><code>{"".join(parts)}</code></pre></figure>')
+    contents = ''.join(parts)
+    if asides:
+        bands.append(contents)
+        contents = ''.join(f'<span class="diff-band" style="--band:{number}">{band}</span>'
+                           for number, band in enumerate(bands, 1))
+    code = f'<pre class="diff-code" tabindex="0" aria-label="{label}"><code>{contents}</code></pre>'
+    body = code
+    if asides:
+        body = f'<div class="diff-with-notes" style="--bands:{len(bands)}">{code}{"".join(asides)}</div>'
+    return f'<figure class="diff"><figcaption><bdi>{escape(path)}</bdi>{source}</figcaption>{body}</figure>'
 
 
 def render_explanation(inventory: dict[str, Any], draft: dict[str, Any]) -> str:
@@ -255,7 +344,9 @@ def render_explanation(inventory: dict[str, Any], draft: dict[str, Any]) -> str:
         ("zh-CN", "Git 变更说明", "报告目录", "架构与上下文", "原始差异", "同一节点") if chinese else
         ("en", "Git change walkthrough", "On this page", "Architecture and context", "Original diff", "Same node")
     )
+    notes_title, note_link = ("代码附注", "定位对应行") if chinese else ("Code notes", "Jump to annotated line")
     evidence = {item["evidence_id"]: item for item in inventory["evidence"]}
+    structure = _render_structure(draft.get("structure", []), evidence, chinese=chinese)
     assigned: set[str] = set()
     raw_sources, _ = _read_frozen_sources(inventory)
     compact = sum(raw.count(b"\n") for raw in raw_sources.values()) > 120
@@ -283,17 +374,26 @@ def render_explanation(inventory: dict[str, Any], draft: dict[str, Any]) -> str:
             item = evidence[identifier]
             files[item["source_artifact_id"], item["file_id"]].append(item)
 
+        batch_ids = set(identifiers)
+        notes = batch.get("notes", {})
+        if not isinstance(notes, dict):
+            raise SystemExit("batch notes must map evidence IDs to notes")
+        for identifier in notes:
+            if identifier not in batch_ids:
+                raise SystemExit(f"side note {identifier} must reference evidence in the same batch")
+
         display_number = f"{number:02d}"
         navigation.append(f'<li><a href="#batch-{number}"><span aria-hidden="true">{display_number}</span>{escape(heading)}</a></li>')
         sections.append(f'<section class="chapter" id="batch-{number}">'
                         f'<h2><span class="chapter-number" aria-hidden="true">{display_number}</span>{escape(heading)}</h2>'
-                        f'<div class="narrative">{_narrative(explanation, continued, set(identifiers))}</div>')
+                        f'<div class="narrative">{_narrative(explanation, continued, batch_ids)}</div>')
         diff_blocks = []
         diff_lines = 0
         for (source_id, _), items in files.items():
             raw = raw_sources[source_id]
             chunks = []
             anchors = {}
+            file_notes = {}
             offset = 0
             if items[0]["kind"] == "text_hunk":
                 metadata = raw[items[0]["file_start"]:items[0]["metadata_end"]]
@@ -304,12 +404,23 @@ def render_explanation(inventory: dict[str, Any], draft: dict[str, Any]) -> str:
                 chunk = raw[start:start + item["byte_length"]]
                 if hashlib.sha256(chunk).hexdigest() != item["display_fingerprint"]:
                     raise SystemExit(f"frozen evidence changed: {item['evidence_id']}")
-                anchors[offset] = item["evidence_id"]
+                identifier = item["evidence_id"]
+                anchors[offset] = identifier
+                if identifier in notes:
+                    targets = _note_offsets(item, chunk, notes[identifier])
+                    for number, (position, text) in enumerate(targets.items(), 1):
+                        line_offset = offset + position
+                        anchor = anchors.setdefault(line_offset, f"{identifier}-L{number}")
+                        note = _narrative(text, continued, batch_ids)
+                        file_notes[line_offset] = (f'<div class="diff-note narrative">{note}'
+                                                   f'<p><a class="diff-link" href="#{escape(anchor)}">'
+                                                   f'{note_link}</a></p></div>')
                 chunks.append(chunk)
                 offset += len(chunk)
             diff = b"".join(chunks)
             diff_lines += diff.count(b"\n") + bool(diff and not diff.endswith(b"\n"))
-            diff_blocks.append(_diff_block(diff, anchors, items[0]["path"], source_labels[source_id], diff_title))
+            diff_blocks.append(_diff_block(diff, anchors, items[0]["path"], source_labels[source_id],
+                                           diff_title, file_notes, notes_title))
         if compact or diff_lines > 40:
             count = f"{diff_lines:,} 行" if chinese else f"{diff_lines:,} lines"
             sections.append(f'<details class="batch-diffs"><summary>{diff_title} <small>{count}</small></summary>'
@@ -324,5 +435,5 @@ def render_explanation(inventory: dict[str, Any], draft: dict[str, Any]) -> str:
     return Template(PAGE.read_text(encoding="utf-8")).substitute(
         language=language, title=escape(title), kind=kind, index_title=index_title,
         context_title=context_title, summary=_inline(summary), overview=_narrative(overview, continued),
-        navigation="\n".join(navigation), sections="\n".join(sections),
+        structure=structure, navigation="\n".join(navigation), sections="\n".join(sections),
     )

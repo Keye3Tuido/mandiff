@@ -559,7 +559,9 @@ def prepare(args: argparse.Namespace) -> Path:
         },
     )
     if getattr(args, "explain", False):
-        _write_json(output / "explanation.json", {"title": "", "summary": "", "overview": "", "batches": []})
+        _write_json(output / "explanation.json", {
+            "title": "", "summary": "", "structure": [], "overview": "", "batches": [],
+        })
         return output
     draft = {
         "schema_version": "2.1",
